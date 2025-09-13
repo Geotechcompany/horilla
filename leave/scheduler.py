@@ -4,7 +4,16 @@ import sys
 from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
+from django.db import connection
+from django.db.utils import OperationalError, ProgrammingError
 from dateutil.relativedelta import relativedelta
+
+
+def _table_exists(table_name: str) -> bool:
+    try:
+        return table_name in connection.introspection.table_names()
+    except Exception:
+        return False
 
 
 def leave_reset():
@@ -12,6 +21,10 @@ def leave_reset():
 
     today = datetime.now()
     today_date = today.date()
+    # Skip if DB tables are not ready (e.g., before migrations or wrong DATABASE_URL)
+    if not _table_exists(LeaveType._meta.db_table):
+        return
+
     leave_types = LeaveType.objects.filter(reset=True)
     # Looping through filtered leave types with reset is true
     for leave_type in leave_types:
@@ -54,6 +67,13 @@ if not any(
     Initializes and starts background tasks using APScheduler when the server is running.
     """
     scheduler = BackgroundScheduler()
-    scheduler.add_job(leave_reset, "interval", seconds=20)
+    scheduler.add_job(
+        leave_reset,
+        "interval",
+        seconds=20,
+        id="leave_reset",
+        max_instances=1,
+        coalesce=True,
+    )
 
     scheduler.start()

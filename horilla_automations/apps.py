@@ -39,17 +39,26 @@ class HorillaAutomationConfig(AppConfig):
         model_choices.append(("pms.models.EmployeeKeyResult", "Employee Key Results"))
         model_choices[:] = list(set(model_choices))  # Update in-place
 
-        # Only start automation when running the server
-        if not any(
-            cmd in sys.argv
-            for cmd in [
-                "makemigrations",
-                "migrate",
-                "compilemessages",
-                "flush",
-                "shell",
-            ]
-        ):
+        # Only start automation when running the server/runtime (not during mgmt cmds)
+        management_cmds = {
+            "makemigrations",
+            "migrate",
+            "compilemessages",
+            "flush",
+            "shell",
+            "collectstatic",
+            "createsuperuser",
+            "createhorillauser",
+            "test",
+            "loaddata",
+            "dumpdata",
+            "check",
+        }
+
+        is_management_command = any(cmd in sys.argv for cmd in management_cmds)
+
+        # Allow disabling via env for safety in certain environments
+        if not is_management_command and os.environ.get("DISABLE_AUTOMATIONS") != "1":
             from horilla_automations.signals import start_automation
 
             start_automation()

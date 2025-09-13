@@ -12,7 +12,8 @@ import types
 from bs4 import BeautifulSoup
 from django import template
 from django.core.mail import EmailMessage
-from django.db import models
+from django.db import models, connection
+from django.db.utils import OperationalError, ProgrammingError
 from django.db.models.query import QuerySet
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
@@ -47,6 +48,13 @@ def start_automation():
     from base.models import HorillaMailTemplate
     from horilla_automations.methods.methods import get_model_class, split_query_string
     from horilla_automations.models import MailAutomation
+
+    def _is_automation_table_ready() -> bool:
+        try:
+            table_names = connection.introspection.table_names()
+            return MailAutomation._meta.db_table in table_names
+        except Exception:
+            return False
 
     @receiver(post_delete, sender=MailAutomation)
     @receiver(post_save, sender=MailAutomation)
@@ -130,7 +138,14 @@ def start_automation():
         Method to start signal connection accordingly to the automation
         """
         clear_connection()
-        automations = MailAutomation.objects.filter(is_active=True)
+        if not _is_automation_table_ready():
+            logger.warning("Automations table not ready; skipping start_connection initialization")
+            return
+        try:
+            automations = MailAutomation.objects.filter(is_active=True)
+        except (OperationalError, ProgrammingError):
+            logger.warning("Automations query failed; skipping start_connection initialization")
+            return
         for automation in automations:
 
             condition_querystring = automation.condition_querystring.replace(
@@ -235,7 +250,14 @@ def start_automation():
             INSTANCE_HANDLERS.clear()
 
         clear_instance_signal_connection()
-        automations = MailAutomation.objects.filter(is_active=True)
+        if not _is_automation_table_ready():
+            logger.warning("Automations table not ready; skipping instance tracking initialization")
+            return
+        try:
+            automations = MailAutomation.objects.filter(is_active=True)
+        except (OperationalError, ProgrammingError):
+            logger.warning("Automations query failed; skipping instance tracking initialization")
+            return
         for automation in automations:
             model_class = get_model_class(automation.model)
 
@@ -268,8 +290,11 @@ def start_automation():
 
             INSTANCE_HANDLERS.append(instance_handler)
 
-    track_previous_instance()
-    start_connection()
+    if _is_automation_table_ready():
+        track_previous_instance()
+        start_connection()
+    else:
+        logger.warning("Automations table not ready at startup; automation signals not initialized")
 
 
 def send_automated_mail(
